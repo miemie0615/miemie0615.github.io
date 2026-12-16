@@ -36,6 +36,7 @@ export default defineAstroPaperConfig({
   socials: [
     { name: "douyin",       url: "https://v.douyin.com/hAr8uiL-yCg/", linkTitle: "抖音" },
     { name: "xiaohongshu", url: "https://xhslink.cn/o/LhHaNtg81X",   linkTitle: "小红书" },
+    { name: "wechat",      url: "/about#微信",                           linkTitle: "微信（扫码添加）" },
   ],
   shareLinks: [
     { name: "douyin",      url: "https://v.douyin.com/hAr8uiL-yCg/", linkTitle: "抖音" },

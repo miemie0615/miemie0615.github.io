@@ -19,10 +19,19 @@ description: "一间工作室——专注 BJD 娃衣、国风周边、平面设�
 
 ## 联系我们
 
-> ⚠️ 温馨提示：QQ、微信暂不对外开放联系，请通过以下渠道联系我们：
+### 📱 小红书
 
-- 📱 **小红书**：[点击跳转](https://xhslink.cn/o/LhHaNtg81X)
-- 🎵 **抖音**：[点击跳转](https://v.douyin.com/hAr8uiL-yCg/)
+[点击跳转 →](https://xhslink.cn/o/LhHaNtg81X)
+
+### 🎵 抖音
+
+[点击跳转 →](https://v.douyin.com/hAr8uiL-yCg/)
+
+### 💬 微信
+
+扫描下方二维码添加工作室微信：
+
+![微信二维码](/wechat-qrcode.png)
 
 每一份认可对我们都弥足珍贵。如果你对我们的设计服务感兴趣，欢迎通过上述渠道咨询定制。
 
