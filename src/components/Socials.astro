@@ -140,10 +140,14 @@ const WECHAT_QR_URL = "/wechat-qrcode.png";
 
   // 微信二维码弹窗
   function setupWechatModal() {
-    const trigger = document.querySelector<HTMLElement>("[data-wechat-trigger]");
-    const backdrop = document.querySelector<HTMLElement>("[data-wechat-backdrop]");
-    const closeBtn = document.querySelector<HTMLElement>("[data-wechat-close]");
-    if (!trigger || !backdrop || !closeBtn) return;
+    const triggerEl = document.querySelector<HTMLElement>("[data-wechat-trigger]");
+    const backdropEl = document.querySelector<HTMLElement>("[data-wechat-backdrop]");
+    const closeBtnEl = document.querySelector<HTMLElement>("[data-wechat-close]");
+    if (!triggerEl || !backdropEl || !closeBtnEl) return;
+
+    const trigger = triggerEl;
+    const backdrop = backdropEl;
+    const closeBtn = closeBtnEl;
 
     function open() {
       backdrop.classList.remove("hidden");
