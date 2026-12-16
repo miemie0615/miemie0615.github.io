@@ -6,7 +6,7 @@ featured: false
 draft: false
 enableComment: true
 category: 工作室动态
-heroImage: "https://picui.ogmua.cn/s1/2026/12/16/6b21e4314c10a.webp"
+heroImage: "https://i.imgs.ovh/2026/12/16/a75ad17f63deacb565c230414240d4d3.png"
 tags:
   - 工作室动态
   - 服务价目
