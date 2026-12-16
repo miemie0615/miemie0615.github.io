@@ -17,30 +17,80 @@ const items = await Promise.all(
       (url.startsWith("mailto:") || name === "mail"
         ? `Send an email to ${site.title}`
         : `${site.title} on ${name.charAt(0).toUpperCase() + name.slice(1)}`);
-    return { url, title, Icon };
+    return { name, url, title, Icon };
   })
 );
+
+// 微信二维码（点击图标弹出，不跳转）
+const WECHAT_QR_URL = "/wechat-qrcode.png";
 ---
 
 <div class="t-avatar-group flex flex-wrap items-center gap-1">
   {
-    items.map(({ url, title, Icon }) =>
+    items.map(({ name, url, title, Icon }) =>
       Icon ? (
-        <LinkButton
-          href={url}
-          class="t-avatar p-2 sm:p-1"
-          title={title}
-        >
-          <Icon class="inline-block size-6 scale-125 fill-transparent stroke-current stroke-2 opacity-90 group-hover:fill-transparent sm:scale-110" aria-hidden="true" />
-          <span class="sr-only">{title}</span>
-        </LinkButton>
+        name === "wechat" ? (
+          <button
+            type="button"
+            class="t-avatar p-2 sm:p-1 cursor-pointer"
+            title={title}
+            data-wechat-trigger
+            aria-haspopup="dialog"
+            aria-expanded="false"
+          >
+            <Icon class="inline-block size-6 scale-125 fill-transparent stroke-current stroke-2 opacity-90 group-hover:fill-transparent sm:scale-110" aria-hidden="true" />
+            <span class="sr-only">{title}</span>
+          </button>
+        ) : (
+          <LinkButton
+            href={url}
+            class="t-avatar p-2 sm:p-1"
+            title={title}
+          >
+            <Icon class="inline-block size-6 scale-125 fill-transparent stroke-current stroke-2 opacity-90 group-hover:fill-transparent sm:scale-110" aria-hidden="true" />
+            <span class="sr-only">{title}</span>
+          </LinkButton>
+        )
       ) : null
     )
   }
 </div>
 
+<!-- 微信二维码弹窗（点击空白处关闭） -->
+<div
+  class="wechat-qr-backdrop fixed inset-0 z-50 hidden items-center justify-center bg-black/50 p-4"
+  data-wechat-backdrop
+  role="dialog"
+  aria-modal="true"
+>
+  <div
+    class="wechat-qr-card relative max-w-xs rounded-2xl bg-background p-4 shadow-2xl ring-1 ring-border animate-[fadeIn_.15s_ease-out]"
+    data-wechat-card
+  >
+    <button
+      type="button"
+      class="absolute right-2 top-2 rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+      data-wechat-close
+      aria-label="关闭"
+    >
+      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+    </button>
+    <p class="mb-3 text-center text-sm font-medium text-foreground">
+      扫描二维码添加微信
+    </p>
+    <img
+      src={WECHAT_QR_URL}
+      alt="微信二维码"
+      class="w-full rounded-lg"
+    />
+    <p class="mt-3 text-center text-xs text-muted-foreground">
+      添加时请备注「来自官网」
+    </p>
+  </div>
+</div>
+
 <script>
-  // Avatar group hover：距离衰减式悬浮，hover 图标弹起 + scale，邻居跟着轻微跟随
+  // Avatar group hover：距离衰减式悬浮
   function setupAvatarGroup() {
     const group = document.querySelector(".t-avatar-group");
     if (!group) return;
@@ -88,6 +138,45 @@ const items = await Promise.all(
     group.addEventListener("mouseleave", () => setShifts(null, "out"));
   }
 
+  // 微信二维码弹窗
+  function setupWechatModal() {
+    const trigger = document.querySelector<HTMLElement>("[data-wechat-trigger]");
+    const backdrop = document.querySelector<HTMLElement>("[data-wechat-backdrop]");
+    const closeBtn = document.querySelector<HTMLElement>("[data-wechat-close]");
+    if (!trigger || !backdrop || !closeBtn) return;
+
+    function open() {
+      backdrop.classList.remove("hidden");
+      backdrop.classList.add("flex");
+      trigger.setAttribute("aria-expanded", "true");
+    }
+    function close() {
+      backdrop.classList.add("hidden");
+      backdrop.classList.remove("flex");
+      trigger.setAttribute("aria-expanded", "false");
+    }
+
+    trigger.addEventListener("click", open);
+    closeBtn.addEventListener("click", close);
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) close();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !backdrop.classList.contains("hidden")) close();
+    });
+  }
+
   setupAvatarGroup();
-  document.addEventListener("astro:after-swap", setupAvatarGroup);
+  setupWechatModal();
+  document.addEventListener("astro:after-swap", () => {
+    setupAvatarGroup();
+    setupWechatModal();
+  });
 </script>
+
+<style>
+  @keyframes fadeIn {
+    from { opacity: 0; transform: scale(0.95); }
+    to   { opacity: 1; transform: scale(1); }
+  }
+</style>
