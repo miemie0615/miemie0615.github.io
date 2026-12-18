@@ -144,14 +144,10 @@
       return;
     }
 
-    // WebGL 检测
-    var canvas = document.getElementById(CANVAS_ID);
-    if (!canvas) return;
-    var hasGL = !!(canvas.getContext("webgl") || canvas.getContext("experimental-webgl"));
-    if (!hasGL) {
-      showError("WebGL 不可用<br /><span class='live2d-error__hint'>请使用 Chrome/Edge/Firefox</span>");
-      return;
-    }
+    // 注意：绝对不要在这里提前调 canvas.getContext()！
+    // loadlive2d 内部会调 getContext("webgl", {premultipliedAlpha:true})，
+    // 如果我们先调了不带 premultipliedAlpha 的版本，WebGL 会返回 null，
+    // 导致后续模型无法渲染。
 
     // 超时保护
     loadTimer = setTimeout(function () {
@@ -172,7 +168,7 @@
     }
 
     // loadlive2d 内部异步加载 .moc/.mtn/texture，这里等它画出来
-    // 延迟 2 秒后触发问候（和原版时机一致）
+    // 延迟 3 秒后触发问候（文件加载需要时间）
     setTimeout(function () {
       loaded = true;
       clearTimeout(loadTimer);
@@ -181,7 +177,7 @@
       setTimeout(function () {
         showTips(getGreeting(), 3500);
       }, 2000);
-    }, 2000);
+    }, 3000);
   }
 
   /** 让 canvas 跟随窗口 resize（固定 280×250 尺寸） */
