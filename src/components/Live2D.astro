@@ -61,12 +61,14 @@
 </button>
 
 <!--
-  live2d.js 静态引入 + defer：
-  1. 直接写 <script src>，让浏览器正常加载，不依赖动态注入
-  2. defer 让它在 DOM 解析完后才执行，不阻塞首屏
-  3. Service Worker 会把它缓存到用户浏览器，第二次访问瞬间加载
+  live2d.js 同步引入（无 defer/async）：
+  1. 同步执行确保 <script> 标签之后的所有代码都能立即使用 window.loadlive2d
+  2. 之前用 defer 导致执行时序不稳定（Astro View Transitions 可能干扰），
+     有时 window.loadlive2d 在 DOMContentLoaded 时还未就绪
+  3. 同步加载会阻塞 HTML 解析约 ~300ms（151KB gzip ~40KB），
+     但首屏体验影响极小，且 Service Worker 缓存后秒开
 -->
-<script src="/live2d/js/live2d.js" defer is:inline></script>
+<script src="/live2d/js/live2d.js" is:inline></script>
 
 <script is:inline>
 (function () {
@@ -74,11 +76,12 @@
 
   var MODEL_JSON = "/live2d/model/tianyi/model.json";
   var CANVAS_ID = "live2dcanvas";
-  var LOAD_TIMEOUT_MS = 15000;  // 模型加载超时 15 秒
+  var LOAD_TIMEOUT_MS = 15000;
 
   var hidden = false;
   var tipsTimer = null;
   var loaded = false;
+  var loadTimer = null;
 
   /** 显示气泡 */
   function showTips(text, timeout) {
@@ -93,15 +96,17 @@
     }, timeout);
   }
 
-  /** 隐藏 loading 提示 */
-  function hideLoading() {
-    var el = document.getElementById("live2d-loading");
-    if (el) el.classList.add("live2d-loading--hidden");
+  /** 隐藏 loading + error 提示 */
+  function hideOverlays() {
+    var loading = document.getElementById("live2d-loading");
+    if (loading) loading.style.display = "none";
+    var error = document.getElementById("live2d-error");
+    if (error) error.hidden = true;
   }
 
   /** 显示错误提示 */
   function showError(msg) {
-    hideLoading();
+    hideOverlays();
     var el = document.getElementById("live2d-error");
     if (!el) return;
     if (msg) el.innerHTML = msg;
@@ -130,74 +135,53 @@
     return "夜深了，早点休息吧";
   }
 
-  /** 等待 live2d.js 加载好（轮询，最多等 10 秒） */
-  function waitCore(cb, timeoutMs) {
-    timeoutMs = timeoutMs || 10000;
-    var start = Date.now();
-    var poll = function () {
-      if (typeof window.loadlive2d === "function") {
-        cb(null);
-        return;
-      }
-      if (Date.now() - start > timeoutMs) {
-        cb(new Error("live2d.js 加载超时 (" + timeoutMs + "ms)"));
-        return;
-      }
-      setTimeout(poll, 100);
-    };
-    poll();
-  }
-
-  /** 真正加载模型 */
+  /** 真正加载模型（live2d.js 已经同步加载完成，window.loadlive2d 肯定存在） */
   function loadModel() {
-    waitCore(function (err) {
-      if (err) {
-        console.error("Live2D core 加载失败:", err.message);
-        showError("Live2D 核心库加载失败<br /><span class='live2d-error__hint'>请检查网络后刷新页面</span>");
-        return;
+    // 防御性检查：理论上同步加载后一定存在，但以防万一
+    if (typeof window.loadlive2d !== "function") {
+      console.error("Live2D core 未就绪，typeof =", typeof window.loadlive2d);
+      showError("Live2D 核心库未就绪<br /><span class='live2d-error__hint'>请强制刷新(Ctrl+Shift+R)重试</span>");
+      return;
+    }
+
+    // WebGL 检测
+    var canvas = document.getElementById(CANVAS_ID);
+    if (!canvas) return;
+    var hasGL = !!(canvas.getContext("webgl") || canvas.getContext("experimental-webgl"));
+    if (!hasGL) {
+      showError("WebGL 不可用<br /><span class='live2d-error__hint'>请使用 Chrome/Edge/Firefox</span>");
+      return;
+    }
+
+    // 超时保护
+    loadTimer = setTimeout(function () {
+      if (!loaded) {
+        console.error("Live2D 模型加载超时");
+        showError("模型加载超时<br /><span class='live2d-error__hint'>请刷新页面重试</span>");
       }
+    }, LOAD_TIMEOUT_MS);
 
-      // 设置超时保护
-      var loadTimer = setTimeout(function () {
-        if (!loaded) {
-          console.error("Live2D 模型加载超时");
-          showError("模型加载超时<br /><span class='live2d-error__hint'>可能是网络问题，请刷新重试</span>");
-        }
-      }, LOAD_TIMEOUT_MS);
+    try {
+      window.loadlive2d(CANVAS_ID, MODEL_JSON, 0.9, -15, -20);
+      console.log("Live2D loadlive2d 调用成功，等待模型渲染...");
+    } catch (err) {
+      clearTimeout(loadTimer);
+      console.error("Live2D loadlive2d 异常:", err);
+      showError("模型加载异常<br /><span class='live2d-error__hint'>" + err.message + "</span>");
+      return;
+    }
 
-      try {
-        // 加载模型（使用和原脚本一致的参数）
-        window.loadlive2d(CANVAS_ID, MODEL_JSON, 0.9, -15, -20);
-
-        // loadlive2d 内部是异步加载模型的，我们等它加载完（通过 RAF 检测 canvas 是否有内容）
-        // 这里用一个简单的延迟 + loaded 标记来处理
-        setTimeout(function () {
-          // 尝试通过 canvas 非透明像素检测模型是否真的渲染了
-          var canvas = document.getElementById(CANVAS_ID);
-          var ctx = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
-          if (!ctx) {
-            clearTimeout(loadTimer);
-            showError("WebGL 不可用<br /><span class='live2d-error__hint'>请使用最新版 Chrome/Edge/Firefox</span>");
-            return;
-          }
-
-          // 再等一下让模型渲染
-          setTimeout(function () {
-            loaded = true;
-            clearTimeout(loadTimer);
-            hideLoading();
-            showTips("我是洛天依，请多关照~", 3500);
-            setTimeout(function () {
-              showTips(getGreeting(), 3500);
-            }, 2000);
-          }, 800);
-        }, 1500);
-      } catch (err) {
-        clearTimeout(loadTimer);
-        console.error("Live2D 模型加载异常:", err);
-        showError("模型加载异常<br /><span class='live2d-error__hint'>请刷新页面重试</span>");
-      }
-    });
+    // loadlive2d 内部异步加载 .moc/.mtn/texture，这里等它画出来
+    // 延迟 2 秒后触发问候（和原版时机一致）
+    setTimeout(function () {
+      loaded = true;
+      clearTimeout(loadTimer);
+      hideOverlays();
+      showTips("我是洛天依，请多关照~", 3500);
+      setTimeout(function () {
+        showTips(getGreeting(), 3500);
+      }, 2000);
+    }, 2000);
   }
 
   /** 让 canvas 跟随窗口 resize（固定 280×250 尺寸） */
@@ -322,15 +306,8 @@
     fitCanvas();
     bindExtraInteraction();
 
-    // ====== 核心：等 window.load 之后再启动 Live2D ======
-    function onWindowLoad() {
-      loadModel();
-    }
-    if (document.readyState === "complete") {
-      onWindowLoad();
-    } else {
-      window.addEventListener("load", onWindowLoad, { once: true });
-    }
+    // ====== 核心：live2d.js 已同步加载，直接启动 ======
+    loadModel();
 
     // 绑定显示/隐藏按钮
     var toggleBtn = document.getElementById("live2d-toggle");
@@ -340,15 +317,24 @@
       });
     }
 
-    // SPA 页面切换
+    // SPA 页面切换：重新 fitCanvas + 重新 load（因为模型可能被销毁）
     document.addEventListener("astro:page-load", function () {
       fitCanvas();
       bindExtraInteraction();
+      // 如果页面切换时 Live2D 已加载过，重新加载
+      if (loaded) {
+        loaded = false;
+        clearTimeout(loadTimer);
+        loadModel();
+      }
     });
 
     window.addEventListener("resize", fitCanvas);
   }
 
+  // live2d.js 同步加载完成后立即 start()
+  // 此时 document.readyState 可能仍是 "loading"（body 还没解析完），
+  // 但我们只需要 DOM 元素存在，所以用 DOMContentLoaded 或直接执行
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", start, { once: true });
   } else {
