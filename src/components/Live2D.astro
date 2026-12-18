@@ -59,22 +59,55 @@
   </svg>
 </button>
 
-<!-- 注入官方 core（Cubism 2.0 Live2DFramework + Live2DModelWebGL） -->
-<script is:inline src="/live2d/js/live2d.js"></script>
+<!--
+  live2d.js 动态注入 + async：
+  1. 不在 HTML 里写 <script src>（那是同步阻塞，会拖住首屏）
+  2. 等 window.load（首屏所有关键资源已画好）之后再注入
+  3. 用 .async = true 让它下载时不阻塞 parser
+  4. 模型加载再叠一层 requestIdleCallback + 延迟，保证用户完全无感
+-->
 
 <script is:inline>
 (function () {
   "use strict";
 
+  var CORE_URL = "/live2d/js/live2d.js";
   var MODEL_JSON = "/live2d/model/tianyi/model.json";
   var CANVAS_ID = "live2dcanvas";
-  var SCALE = 0.9;       // 缩小适配左下角的扁画布（280×250）
-  var OFFSET_X = -15;    // 左偏，让天依整体居中（在扁画布里天依偏右）
-  var OFFSET_Y = -20;    // 上移，让翅膀不被裁（画布偏矮）
+  var SCALE = 0.9;
+  var OFFSET_X = -15;
+  var OFFSET_Y = -20;
+  var MAX_DELAY_MS = 1500;  // 资源注入后再等 0-1.5s 随机延迟，分流并发请求
 
   var hidden = false;
   var tipsTimer = null;
   var loaded = false;
+
+  /** 动态注入 live2d.js（async，不阻塞 parser） */
+  function injectCore(cb) {
+    if (typeof window.loadlive2d === "function") { cb(); return; }
+
+    // 已经在注入中？挂回调
+    if (window.__live2dCoreQueue) {
+      window.__live2dCoreQueue.push(cb);
+      return;
+    }
+    window.__live2dCoreQueue = [cb];
+
+    var s = document.createElement("script");
+    s.src = CORE_URL;
+    s.async = true;          // 关键：不阻塞 HTML parser
+    s.defer = true;          // 辅助：DOMContentLoaded 之后再执行
+    s.onload = function () {
+      var q = window.__live2dCoreQueue || [];
+      delete window.__live2dCoreQueue;
+      q.forEach(function (fn) { try { fn(); } catch (e) { console.error(e); } });
+    };
+    s.onerror = function () {
+      console.error("Live2D core 加载失败", CORE_URL);
+    };
+    document.head.appendChild(s);
+  }
 
   /** 显示气泡 */
   function showTips(text, timeout) {
@@ -111,41 +144,37 @@
     return "夜深了，早点休息吧";
   }
 
-  /** 等待 live2d.js 加载好 */
+  /** 等待 live2d.js 加载好（现在用 injectCore 动态注入，不再轮询） */
   function waitCoreLoaded(cb) {
-    // live2d.js 同步注入，一般在 DOMContentLoaded 前就加载好了
-    if (typeof window.loadlive2d === "function") {
-      cb();
-      return;
-    }
-    var check = setInterval(function () {
-      if (typeof window.loadlive2d === "function") {
-        clearInterval(check);
-        cb();
-      }
-    }, 80);
+    injectCore(cb);
   }
 
-  /** 真正加载模型 */
+  /** 真正加载模型（先等 core，再等 idle + 小延迟） */
   function loadModel() {
     waitCoreLoaded(function () {
-      try {
-        // 官方 API：loadlive2d(canvasId, modelJsonPath, scale, offsetX, offsetY)
-        // 它内部会 fetch model.json，然后加载 moc/mtn/textures，
-        // 自动开启 requestAnimationFrame 重绘循环
-        window.loadlive2d(CANVAS_ID, MODEL_JSON, SCALE, OFFSET_X, OFFSET_Y);
-
-        // 延迟一点点让模型初始化好再显示气泡
+      // 页面空闲 + 随机小延迟，避开首屏关键请求
+      var doLoad = function () {
         setTimeout(function () {
-          loaded = true;
-          showTips("我是洛天依，请多关照~", 3500);
-          setTimeout(function () {
-            showTips(getGreeting(), 3500);
-          }, 2000);
-        }, 1200);
-      } catch (err) {
-        console.error("Live2D 模型加载失败:", err);
-        showTips("模型加载失败，请刷新重试", 4000);
+          try {
+            window.loadlive2d(CANVAS_ID, MODEL_JSON, SCALE, OFFSET_X, OFFSET_Y);
+            setTimeout(function () {
+              loaded = true;
+              showTips("我是洛天依，请多关照~", 3500);
+              setTimeout(function () {
+                showTips(getGreeting(), 3500);
+              }, 2000);
+            }, 1200);
+          } catch (err) {
+            console.error("Live2D 模型加载失败:", err);
+            showTips("模型加载失败，请刷新重试", 4000);
+          }
+        }, Math.random() * MAX_DELAY_MS);
+      };
+
+      if ("requestIdleCallback" in window) {
+        requestIdleCallback(doLoad, { timeout: 5000 });
+      } else {
+        setTimeout(doLoad, 300);
       }
     });
   }
@@ -294,14 +323,16 @@
     fitCanvas();
     bindExtraInteraction();
 
-    // 延迟加载，优先用 requestIdleCallback
-    var doLoad = function () {
+    // ====== 核心：等 window.load 之后再启动 Live2D ======
+    // DOMContentLoaded 只等 HTML 解析完；window.load 等所有 CSS/图片/字体都加载完
+    // —— 这时首屏已经画好，Live2D 再注入 148KB 的 live2d.js 和 352KB 贴图就不会拖慢用户感知
+    function onWindowLoad() {
       loadModel();
-    };
-    if ("requestIdleCallback" in window) {
-      requestIdleCallback(doLoad, { timeout: 3000 });
+    }
+    if (document.readyState === "complete") {
+      onWindowLoad();
     } else {
-      setTimeout(doLoad, 1500);
+      window.addEventListener("load", onWindowLoad, { once: true });
     }
 
     // 绑定显示/隐藏按钮
