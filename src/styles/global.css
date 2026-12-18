@@ -170,8 +170,92 @@
   @apply max-w-app mx-auto w-full px-4;
 }
 
+/* ============================================================
+   导航栏菜单项：active 状态 + hover 滑条动画
+   ------------------------------------------------------------
+   用 ::after 做一条 16px 小色块（国风印章条感），hover 和 active 都触发
+   颜色走 accent 变量，深浅主题自动适配。
+   ============================================================ */
 @utility active-nav {
-  @apply underline decoration-wavy decoration-2 underline-offset-8;
+  /* 实际样式走后面的 .active-nav::after（印章条），这里只占位让 Tailwind v4 不报错 */
+  color: inherit;
+}
+/* 覆盖上面的 Tailwind @utility：我们用自定义 ::after 做印章条 */
+.active-nav {
+  color: var(--accent);
+}
+
+/* 桌面端（sm+）：菜单项统一套一层 relative + 自定义 hover/active 条 */
+#nav-menu ul > li > a,
+#nav-menu ul > li > .works-dropdown > button {
+  position: relative;
+  transition: color 0.2s ease;
+}
+#nav-menu ul > li > a::after,
+#nav-menu ul > li > .works-dropdown > button::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 16px;
+  height: 3px;
+  transform: translateX(-50%) scaleX(0);
+  background: var(--accent);
+  border-radius: 2px;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+#nav-menu ul > li > a:hover,
+#nav-menu ul > li > .works-dropdown > button:hover {
+  color: var(--accent);
+}
+#nav-menu ul > li > a:hover::after,
+#nav-menu ul > li > .works-dropdown > button:hover::after,
+#nav-menu ul > li > a.active-nav::after,
+#nav-menu ul > li > .works-dropdown > button.active-nav::after {
+  transform: translateX(-50%) scaleX(1);
+}
+
+/* 桌面端图标按钮（归档/搜索/主题/配色）：hover 出淡色背景圆 */
+@media (min-width: 640px) {
+  #nav-menu ul > li > .focus-outline.size-8 {
+    border-radius: 9999px;
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+  #nav-menu ul > li > .focus-outline.size-8:hover {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--accent);
+  }
+}
+
+/* Logo：前面加一个国风小印章装饰 */
+#nav-menu ~ a,
+a[href="/"] { /* fallback */ }
+.nav-logo {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  letter-spacing: 0.04em;
+}
+.nav-logo::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  background: var(--accent);
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, black 55%, transparent 58%);
+          mask-image: radial-gradient(circle at 50% 50%, black 55%, transparent 58%);
+  border-radius: 3px;
+  transform: rotate(-4deg);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    inset 0 0 0 2px var(--background);
+  opacity: 0.9;
+}
+/* 深色主题印章更柔和 */
+html[data-theme="dark"] .nav-logo::before {
+  opacity: 0.75;
 }
 
 :target {
