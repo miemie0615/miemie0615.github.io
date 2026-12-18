@@ -94,6 +94,12 @@
     return window.matchMedia("(max-width: 768px)").matches;
   }
 
+  /** 是否尊重 reduced-motion */
+  function prefersReducedMotion() {
+    return window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
   /** 随机问候语 */
   function getGreeting() {
     var h = new Date().getHours();
