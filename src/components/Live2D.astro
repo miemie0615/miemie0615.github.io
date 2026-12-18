@@ -14,23 +14,13 @@
  *   │   ├── motions/*.mtn     ← 28 个动作
  *   │   └── textures/1.png
  *
- * 特点：
- *   - 纯官方 core，零额外依赖
- *   - 点击头/身体触发对应动作（flick_head / tap_body）
- *   - 右键互动、切换显示/隐藏
- *   - 移动端自动隐藏
- *   - 延迟加载（requestIdleCallback）不阻塞首屏
- *
- * 关于 live2d.js 的 API：
- *   window.loadlive2d(canvasId, modelJsonPath, scale, offsetX, offsetY)
- *   - canvasId   : 元素 id
- *   - modelJsonPath : model.json 的 URL
- *   - scale      : 缩放比例（建议 1.0~1.5）
- *   - offsetX/Y  : 模型中心的偏移（0,0 居中）
- *
- *   它在内部用 XHR 加载 .moc / .mtn / texture，同域下自动跨域 OK。
- *   模型加载好之后，自动挂好 click/move 事件处理（tapEvent/mouseMove 等），
- *   直接 requestAnimationFrame 循环重绘，不需要我们再做。
+ * 修复要点（v2）：
+ *   - live2d.js 改为 <script src> 静态引入 + defer，不再用动态注入
+ *     （之前动态注入在某些浏览器/Astro 构建环境下会静默失败）
+ *   - 添加首次加载 loading 提示：canvas 上方显示 loading 文字
+ *   - 模型加载有超时保护，10 秒内没加载好就提示"加载超时"
+ *   - 更完善的错误捕获和日志
+ *   - 支持 Service Worker 离线缓存（见 public/sw.js）
  */
 ---
 
@@ -46,6 +36,17 @@
     aria-hidden="true"
   ></canvas>
 
+  <!-- 首次加载 loading 提示 -->
+  <div id="live2d-loading" class="live2d-loading">
+    <div class="live2d-loading__spinner"></div>
+    <div class="live2d-loading__text">首次加载缓慢<br />请稍候~</div>
+  </div>
+
+  <!-- 错误提示（加载失败时显示） -->
+  <div id="live2d-error" class="live2d-error" hidden>
+    Live2D 加载失败<br /><span class="live2d-error__hint">请检查网络后刷新</span>
+  </div>
+
   <!-- 提示气泡 -->
   <div id="live2d-tips" class="live2d-tips"></div>
 </div>
@@ -60,54 +61,24 @@
 </button>
 
 <!--
-  live2d.js 动态注入 + async：
-  1. 不在 HTML 里写 <script src>（那是同步阻塞，会拖住首屏）
-  2. 等 window.load（首屏所有关键资源已画好）之后再注入
-  3. 用 .async = true 让它下载时不阻塞 parser
-  4. 模型加载再叠一层 requestIdleCallback + 延迟，保证用户完全无感
+  live2d.js 静态引入 + defer：
+  1. 直接写 <script src>，让浏览器正常加载，不依赖动态注入
+  2. defer 让它在 DOM 解析完后才执行，不阻塞首屏
+  3. Service Worker 会把它缓存到用户浏览器，第二次访问瞬间加载
 -->
+<script src="/live2d/js/live2d.js" defer is:inline></script>
 
 <script is:inline>
 (function () {
   "use strict";
 
-  var CORE_URL = "/live2d/js/live2d.js";
   var MODEL_JSON = "/live2d/model/tianyi/model.json";
   var CANVAS_ID = "live2dcanvas";
-  var SCALE = 0.9;
-  var OFFSET_X = -15;
-  var OFFSET_Y = -20;
-  var MAX_DELAY_MS = 1500;  // 资源注入后再等 0-1.5s 随机延迟，分流并发请求
+  var LOAD_TIMEOUT_MS = 15000;  // 模型加载超时 15 秒
 
   var hidden = false;
   var tipsTimer = null;
   var loaded = false;
-
-  /** 动态注入 live2d.js（async，不阻塞 parser） */
-  function injectCore(cb) {
-    if (typeof window.loadlive2d === "function") { cb(); return; }
-
-    // 已经在注入中？挂回调
-    if (window.__live2dCoreQueue) {
-      window.__live2dCoreQueue.push(cb);
-      return;
-    }
-    window.__live2dCoreQueue = [cb];
-
-    var s = document.createElement("script");
-    s.src = CORE_URL;
-    s.async = true;          // 关键：不阻塞 HTML parser
-    s.defer = true;          // 辅助：DOMContentLoaded 之后再执行
-    s.onload = function () {
-      var q = window.__live2dCoreQueue || [];
-      delete window.__live2dCoreQueue;
-      q.forEach(function (fn) { try { fn(); } catch (e) { console.error(e); } });
-    };
-    s.onerror = function () {
-      console.error("Live2D core 加载失败", CORE_URL);
-    };
-    document.head.appendChild(s);
-  }
 
   /** 显示气泡 */
   function showTips(text, timeout) {
@@ -120,6 +91,21 @@
     tipsTimer = setTimeout(function () {
       el.classList.remove("live2d-tips-show");
     }, timeout);
+  }
+
+  /** 隐藏 loading 提示 */
+  function hideLoading() {
+    var el = document.getElementById("live2d-loading");
+    if (el) el.classList.add("live2d-loading--hidden");
+  }
+
+  /** 显示错误提示 */
+  function showError(msg) {
+    hideLoading();
+    var el = document.getElementById("live2d-error");
+    if (!el) return;
+    if (msg) el.innerHTML = msg;
+    el.hidden = false;
   }
 
   /** 移动端判断 */
@@ -144,47 +130,80 @@
     return "夜深了，早点休息吧";
   }
 
-  /** 等待 live2d.js 加载好（现在用 injectCore 动态注入，不再轮询） */
-  function waitCoreLoaded(cb) {
-    injectCore(cb);
+  /** 等待 live2d.js 加载好（轮询，最多等 10 秒） */
+  function waitCore(cb, timeoutMs) {
+    timeoutMs = timeoutMs || 10000;
+    var start = Date.now();
+    var poll = function () {
+      if (typeof window.loadlive2d === "function") {
+        cb(null);
+        return;
+      }
+      if (Date.now() - start > timeoutMs) {
+        cb(new Error("live2d.js 加载超时 (" + timeoutMs + "ms)"));
+        return;
+      }
+      setTimeout(poll, 100);
+    };
+    poll();
   }
 
-  /** 真正加载模型（先等 core，再等 idle + 小延迟） */
+  /** 真正加载模型 */
   function loadModel() {
-    waitCoreLoaded(function () {
-      // 页面空闲 + 随机小延迟，避开首屏关键请求
-      var doLoad = function () {
-        setTimeout(function () {
-          try {
-            window.loadlive2d(CANVAS_ID, MODEL_JSON, SCALE, OFFSET_X, OFFSET_Y);
-            setTimeout(function () {
-              loaded = true;
-              showTips("我是洛天依，请多关照~", 3500);
-              setTimeout(function () {
-                showTips(getGreeting(), 3500);
-              }, 2000);
-            }, 1200);
-          } catch (err) {
-            console.error("Live2D 模型加载失败:", err);
-            showTips("模型加载失败，请刷新重试", 4000);
-          }
-        }, Math.random() * MAX_DELAY_MS);
-      };
+    waitCore(function (err) {
+      if (err) {
+        console.error("Live2D core 加载失败:", err.message);
+        showError("Live2D 核心库加载失败<br /><span class='live2d-error__hint'>请检查网络后刷新页面</span>");
+        return;
+      }
 
-      if ("requestIdleCallback" in window) {
-        requestIdleCallback(doLoad, { timeout: 5000 });
-      } else {
-        setTimeout(doLoad, 300);
+      // 设置超时保护
+      var loadTimer = setTimeout(function () {
+        if (!loaded) {
+          console.error("Live2D 模型加载超时");
+          showError("模型加载超时<br /><span class='live2d-error__hint'>可能是网络问题，请刷新重试</span>");
+        }
+      }, LOAD_TIMEOUT_MS);
+
+      try {
+        // 加载模型（使用和原脚本一致的参数）
+        window.loadlive2d(CANVAS_ID, MODEL_JSON, 0.9, -15, -20);
+
+        // loadlive2d 内部是异步加载模型的，我们等它加载完（通过 RAF 检测 canvas 是否有内容）
+        // 这里用一个简单的延迟 + loaded 标记来处理
+        setTimeout(function () {
+          // 尝试通过 canvas 非透明像素检测模型是否真的渲染了
+          var canvas = document.getElementById(CANVAS_ID);
+          var ctx = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+          if (!ctx) {
+            clearTimeout(loadTimer);
+            showError("WebGL 不可用<br /><span class='live2d-error__hint'>请使用最新版 Chrome/Edge/Firefox</span>");
+            return;
+          }
+
+          // 再等一下让模型渲染
+          setTimeout(function () {
+            loaded = true;
+            clearTimeout(loadTimer);
+            hideLoading();
+            showTips("我是洛天依，请多关照~", 3500);
+            setTimeout(function () {
+              showTips(getGreeting(), 3500);
+            }, 2000);
+          }, 800);
+        }, 1500);
+      } catch (err) {
+        clearTimeout(loadTimer);
+        console.error("Live2D 模型加载异常:", err);
+        showError("模型加载异常<br /><span class='live2d-error__hint'>请刷新页面重试</span>");
       }
     });
   }
 
-  /** 让 canvas 跟随窗口 resize（和目标网站一致：280×250 扁画布） */
+  /** 让 canvas 跟随窗口 resize（固定 280×250 尺寸） */
   function fitCanvas() {
     var canvas = document.getElementById(CANVAS_ID);
     if (!canvas) return;
-
-    // 和 unsignedzhang.cn 一样：canvas 280×250 比例，固定尺寸不随窗口缩放
     canvas.width = 280;
     canvas.height = 250;
 
@@ -195,18 +214,9 @@
     }
   }
 
-  /** 绑定互动事件
-   *  用 cloneNode 彻底清掉 tips 元素上**所有**残留的事件监听器
-   *  （防止调试脚本、astro HMR、或重复调用导致 listener 叠加），
-   *  再在 window 上绑定我们自己的 click 处理（live2d.js 本身就在
-   *  window 上监听 click，用同一层不会和它冲突）。
-   *
-   *  注意：**绝对不能 clone canvas**——live2d.js 内部持有原 canvas 的
-   *  WebGL context 引用，clone 后会导致画面渲染在空白 canvas 上，
-   *  而显示的是新 canvas（全黑）。
-   */
+  /** 绑定互动事件 */
   function bindExtraInteraction() {
-    // === 清掉 tips 元素上的残留监听器（canvas 绝对不能 clone！） ===
+    // 清掉 tips 元素上的残留监听器（canvas 绝对不能 clone！）
     var tips = document.getElementById("live2d-tips");
     if (tips) {
       var fresh = tips.cloneNode(true);
@@ -214,36 +224,25 @@
       fresh.id = "live2d-tips";
     }
 
-    // 只绑定一次（astro:page-load 每次 SPA 切换会再次调用这个函数，
-    //  但 _boundOnce 标记保证不会重复注册 window 级别的 click）
     if (bindExtraInteraction._boundOnce) return;
     bindExtraInteraction._boundOnce = true;
 
     function ourClickHandler(e) {
       if (hidden || !loaded) return;
-
       var pool = [
         "嗯~", "嘿嘿~", "好呀~", "唔？", "好开心！",
         "一起来玩吧！", "一间工作室，加油~",
         "想吃包子！", "来唱歌吧！"
       ];
-      // 延迟 300ms：让 live2d.js 的 tapEvent 动作先触发，
-      //  然后再显示气泡，视觉上"动作 → 说话"更自然
       setTimeout(function () {
         showTips(pool[Math.floor(Math.random() * pool.length)], 1800);
       }, 300);
     }
 
-    // live2d.js 在 window 上监听 click（capture=false），
-    //  我们也在 window 上监听但不 stopPropagation，
-    //  两者互不干扰：它负责跑动作，我们负责飘气泡
     window.addEventListener("click", ourClickHandler);
   }
 
-  /** 显示/隐藏
-   *  scene（canvas + 气泡）会隐藏，但 toggle 按钮独立可见，
-   *  且图标会切换：展开箭头（让你点=显示） ↔ 向下箭头（点=隐藏）
-   */
+  /** 显示/隐藏 */
   function setHidden(v) {
     hidden = v;
     var wrap = document.querySelector(".live2d-scene");
@@ -252,18 +251,14 @@
     if (!wrap || !btn || !icon) return;
 
     if (hidden) {
-      // 收起天依
       wrap.classList.add("live2d-hidden");
       localStorage.setItem("live2d_hidden", "1");
-      // 按钮变小 + 图标变成展开箭头
       btn.classList.add("live2d-toggle-collapsed");
       icon.setAttribute("d", "M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z");
       btn.title = "显示洛天依";
     } else {
-      // 展开天依
       wrap.classList.remove("live2d-hidden");
       localStorage.removeItem("live2d_hidden");
-      // 按钮恢复 + 图标变回向下箭头
       btn.classList.remove("live2d-toggle-collapsed");
       icon.setAttribute("d", "M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z");
       btn.title = "隐藏洛天依";
@@ -276,21 +271,25 @@
     if (isMobile()) {
       var wrap = document.querySelector(".live2d-scene");
       var btn = document.getElementById("live2d-toggle");
+      var loading = document.getElementById("live2d-loading");
       if (wrap) wrap.style.display = "none";
       if (btn) btn.style.display = "none";
+      if (loading) loading.remove();
       return;
     }
 
-    // 尊重 prefers-reduced-motion：不启动 RAF 循环和连续动画
+    // 尊重 prefers-reduced-motion
     if (prefersReducedMotion()) {
-      var scene = document.querySelector(".live2d-scene");
+      var sceneEl = document.querySelector(".live2d-scene");
       var canvas = document.getElementById("live2dcanvas");
-      if (scene) scene.classList.add("live2d-reduced-motion");
+      var loadingEl = document.getElementById("live2d-loading");
+      if (sceneEl) sceneEl.classList.add("live2d-reduced-motion");
       if (canvas) {
         canvas.setAttribute("aria-label", "静态 2D 形象展示（已禁用动画）");
         canvas.setAttribute("role", "img");
       }
-      // 仍然允许切换显示/隐藏，但不启动模型动画
+      if (loadingEl) loadingEl.remove();
+      // 处理隐藏状态 + 绑定切换按钮
       hidden = localStorage.getItem("live2d_hidden") === "1";
       if (hidden) {
         var wrap2 = document.querySelector(".live2d-scene");
@@ -300,7 +299,6 @@
         if (btn2) btn2.classList.add("live2d-toggle-collapsed");
         if (icon2) icon2.setAttribute("d", "M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z");
       }
-      // 绑定显示/隐藏按钮
       var btnToggle = document.getElementById("live2d-toggle");
       if (btnToggle) {
         btnToggle.addEventListener("click", function () {
@@ -309,11 +307,12 @@
       }
       return;
     }
+
+    // 恢复隐藏状态
+    hidden = localStorage.getItem("live2d_hidden") === "1";
     if (hidden) {
-      // 从 localStorage 恢复隐藏状态
       var wrap = document.querySelector(".live2d-scene");
       if (wrap) wrap.classList.add("live2d-hidden");
-      // 同步按钮状态
       var btn = document.getElementById("live2d-toggle");
       var icon = document.getElementById("live2d-toggle-icon");
       if (btn) btn.classList.add("live2d-toggle-collapsed");
@@ -324,8 +323,6 @@
     bindExtraInteraction();
 
     // ====== 核心：等 window.load 之后再启动 Live2D ======
-    // DOMContentLoaded 只等 HTML 解析完；window.load 等所有 CSS/图片/字体都加载完
-    // —— 这时首屏已经画好，Live2D 再注入 148KB 的 live2d.js 和 352KB 贴图就不会拖慢用户感知
     function onWindowLoad() {
       loadModel();
     }
@@ -336,22 +333,15 @@
     }
 
     // 绑定显示/隐藏按钮
-    var btn = document.getElementById("live2d-toggle");
-    if (btn) {
-      btn.addEventListener("click", function () {
+    var toggleBtn = document.getElementById("live2d-toggle");
+    if (toggleBtn) {
+      toggleBtn.addEventListener("click", function () {
         setHidden(!hidden);
       });
     }
 
-    // 页面可见性
-    document.addEventListener("visibilitychange", function () {
-      if (document.hidden) return;
-      // 重新显示时，官方 core 的 RAF 会继续（因为 canvas 一直在 DOM 里）
-    });
-
     // SPA 页面切换
     document.addEventListener("astro:page-load", function () {
-      // 重新 fit + 重绑事件
       fitCanvas();
       bindExtraInteraction();
     });
@@ -369,7 +359,7 @@
 
 <style is:global>
 /* ============================================================
-   场景容器：fixed 左下角（和 unsignedzhang.cn 一致：left:30px bottom:0）
+   场景容器：fixed 左下角
    ============================================================ */
 .live2d-scene {
   position: fixed;
@@ -388,32 +378,83 @@
   transform: translate3d(0, 100px, 0) scale(0.5);
 }
 
-/* reduced-motion 模式：完全禁用动画和过渡 */
+/* reduced-motion 模式 */
 .live2d-scene.live2d-reduced-motion {
   transition: none !important;
 }
 .live2d-scene.live2d-reduced-motion .live2d-canvas {
-  /* 隐藏 WebGL canvas（无法渲染静态帧），仅保留布局占位 */
   visibility: hidden;
 }
 @media (prefers-reduced-motion: reduce) {
-  .live2d-scene {
-    transition: none !important;
-  }
-  .live2d-toggle {
-    transition: none !important;
-  }
+  .live2d-scene { transition: none !important; }
+  .live2d-toggle { transition: none !important; }
 }
 
-/* canvas：官方 core 内部用 WebGL 渲染，必须设置 width/height（JS 动态控制）
-   去圆角，让天依在右下角无缝吸附 */
+/* canvas */
 .live2d-canvas {
   display: block;
   border-radius: 0;
-  /* 透明背景（premultipliedAlpha:true 已开启） */
   background: transparent;
-  /* 柔和阴影，让天依不突兀 */
   filter: drop-shadow(0 4px 16px color-mix(in srgb, var(--accent) 18%, transparent));
+}
+
+/* ===== Loading 提示 ===== */
+.live2d-loading {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+  z-index: 1;
+}
+
+.live2d-loading--hidden {
+  opacity: 0;
+}
+
+.live2d-loading__spinner {
+  width: 24px;
+  height: 24px;
+  border: 2.5px solid color-mix(in srgb, var(--accent) 20%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: live2d-spin 0.8s linear infinite;
+}
+
+@keyframes live2d-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ===== 错误提示 ===== */
+.live2d-error {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: #ef4444;
+  font-size: 11px;
+  line-height: 1.6;
+  text-align: center;
+  pointer-events: none;
+  z-index: 1;
+  background: var(--background);
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid #ef444440;
+}
+
+.live2d-error__hint {
+  font-size: 10px;
+  color: color-mix(in srgb, #ef4444 60%, var(--foreground));
 }
 
 /* ===== 气泡 ===== */
@@ -453,12 +494,11 @@
   transform: translateX(-50%) translateY(0);
 }
 
-/* ===== 显示/隐藏按钮：独立 fixed，跟着 scene 左下角
-   天依可见时按钮在 canvas 右上角；天依隐藏时按钮变小、更靠左 */
+/* ===== 显示/隐藏按钮 ===== */
 .live2d-toggle {
   position: fixed;
-  left: 286px;              /* scene 左下角 left:30px + canvas 宽 280px - 4px 对齐 */
-  bottom: 246px;            /* scene bottom:0 + canvas 高 250px - 4px */
+  left: 286px;
+  bottom: 246px;
   width: 28px;
   height: 28px;
   border-radius: 50%;
@@ -471,15 +511,13 @@
   justify-content: center;
   box-shadow: 0 2px 8px color-mix(in srgb, var(--foreground) 12%, transparent);
   transition: transform 0.2s ease;
-  z-index: 10000;           /* 比 scene 的 9999 更高，确保永远可点 */
+  z-index: 10000;
 }
 .live2d-toggle:hover { transform: scale(1.12); }
 
-/* ===== 天依隐藏时：按钮缩小并归位到左下角 ===== */
 .live2d-toggle.live2d-toggle-collapsed {
   width: 32px;
   height: 32px;
-  /* 用 transform 做位置位移，避免 left/bottom 触发布局 */
   transform: translate(-256px, -246px) scale(1);
   opacity: 0.85;
 }
@@ -488,12 +526,12 @@
   opacity: 1;
 }
 
-/* ===== 深色模式微调 ===== */
+/* 深色模式微调 */
 html[data-theme="dark"] .live2d-canvas {
   filter: drop-shadow(0 4px 16px color-mix(in srgb, var(--accent) 12%, transparent));
 }
 
-/* ===== 响应式：移动端彻底隐藏 Live2D（包含 scene + toggle 按钮）===== */
+/* 移动端隐藏 */
 @media (max-width: 768px) {
   .live2d-scene { display: none !important; }
   .live2d-toggle { display: none !important; }

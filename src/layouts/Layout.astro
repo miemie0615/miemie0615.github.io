@@ -124,6 +124,25 @@ const rssHref = getRelativeLocaleUrl(
       })();
     </script>
 
+    <!--
+      Service Worker 注册：缓存 Live2D + 站点静态资源
+      - 只在 HTTPS / localhost 环境注册（这是浏览器安全要求）
+      - 首次注册后，Live2D 文件会被自动 precache
+      - 第二次访问直接从缓存加载，秒开，不再从服务器拉
+    -->
+    <script is:inline>
+      (function () {
+        if ("serviceWorker" in navigator) {
+          window.addEventListener("load", function () {
+            navigator.serviceWorker.register("/sw.js").catch(function (err) {
+              // Service Worker 注册失败不影响正常功能，静默忽略
+              console.debug("Service Worker registration skipped:", err?.message);
+            });
+          });
+        }
+      })();
+    </script>
+
     <ClientRouter />
 
     <!-- Analytics: 根据配置加载对应统计脚本 -->
