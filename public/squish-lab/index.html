@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f3efe8" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23efc0c5'/%3E%3Ctext x='32' y='45' text-anchor='middle' font-size='46' fill='%239b6a60'%3E✳%3C/text%3E%3C/svg%3E" />
+    <title>脆皮捏捏实验室 · Crunchy Squish Lab</title>
+    <script>
+      // Source modules need Vite's HTTP server; file:// cannot load them.
+      if (location.protocol === 'file:') {
+        document.documentElement.classList.add('local-file');
+        document.addEventListener('DOMContentLoaded', () => {
+          const message = document.createElement('section');
+          message.id = 'launch-help';
+          message.innerHTML = '<span>CRUNCHY SQUISH LAB</span><h1>差一步，就能捏啦。</h1><p>这是开发用的 HTML，不能直接双击运行。<br>请回到项目文件夹，双击 <strong>启动捏捏.cmd</strong>，网页会自动打开。</p><a href="http://127.0.0.1:5173/">服务已启动？点击进入捏捏 →</a><p class="launch-note">首次启动需要已安装 Node.js，并联网安装依赖。<br>游玩时请保留启动窗口；关闭窗口会停止服务。</p>';
+          document.body.append(message);
+        });
+      }
+    </script>
+    <style>
+      html.local-file, .local-file body{margin:0;min-height:100%;background:#f3efe8;color:#534942;font-family:'Segoe UI','Microsoft YaHei',sans-serif}
+      .local-file #app{display:none!important}
+      #launch-help{box-sizing:border-box;max-width:660px;margin:14vh auto;padding:40px;line-height:2}
+      #launch-help>span{font-size:12px;letter-spacing:3px;color:#ac8274}
+      #launch-help h1{font-size:32px;font-weight:400;letter-spacing:2px}
+      #launch-help p{font-size:15px}#launch-help a{display:inline-block;margin:16px 0;padding:12px 24px;border-radius:30px;background:#e8c5b7;color:#534942;text-decoration:none}
+      #launch-help .launch-note{font-size:12px;color:#92867a}
+    </style>
+    <script type="module" crossorigin src="/squish-lab/assets/index-BWgq6CTm.js"></script>
+    <link rel="stylesheet" crossorigin href="/squish-lab/assets/index-C1lSryX3.css">
+  </head>
+  <body>
+    <main id="app">
+      <canvas id="scene" aria-label="可按压的小熊：按住加深，拖动揉捏"></canvas>
+      <header><a class="brand" href="./"><span class="brand-icon">✳</span><span>CRUNCHY<br>SQUISH LAB<span class="brand-cn">脆皮捏捏实验室</span></span></a><span class="edition">A LITTLE MOMENT OF SOFTNESS<br><span>VOL. 01 / STRAWBERRY CREAM</span></span></header>
+      <section class="intro"><span class="eyebrow">捏一下，世界慢一点。</span><h1>捏走一点烦恼，<br>留下一点柔软。</h1><p>薄薄的脆，软软的心。<br>把一点点压力，留在这里。</p></section>
+      <aside class="toy-picker" aria-label="选择捏捏"><div class="picker-heading">选一只，捏一会儿 <span>05</span></div><div id="toy-options"></div><p class="picker-note">每次切换，都是完好的一只。</p></aside>
+      <div class="specimen"><span id="specimen-name">蜜桃团团</span><span id="specimen-detail">蜜桃凝胶 · 细碎薄壳</span></div>
+      <div class="hint" id="hint"><span class="hint-dot"></span><span id="hint-text">按住慢慢压 · 拖动揉一揉</span></div>
+      <audio id="background-music" src="/squish-lab/audio/cream-cloud.wav" preload="auto" loop></audio>
+      <footer><span class="footer-note">MADE TO BE SQUISHED.<br><span>不必完好，也很可爱。</span></span><div class="controls"><button id="music" aria-pressed="true" title="关闭背景音乐：奶油云朵"><span aria-hidden="true">♫</span><span id="music-text">音乐开启</span></button><span class="separator"></span><button id="sound" aria-pressed="true" title="切换捏捏音效"><span id="sound-icon">◖))</span><span id="sound-text">音效开启</span></button><span class="separator"></span><button id="reset"><span class="reset-icon">↻</span> 换一个新的</button></div></footer>
+      <div id="error" role="alert" hidden></div>
+    </main>
+  </body>
+</html>
